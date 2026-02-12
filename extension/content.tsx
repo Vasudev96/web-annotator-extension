@@ -15,13 +15,35 @@ const shadow = host.attachShadow({ mode: "open" });
 const container = document.createElement("div");
 shadow.appendChild(container);
 
+function getCssPath(el: HTMLElement): string {
+  const path: string[] = [];
+  let current: HTMLElement | null = el;
+  while (current && current.nodeType === Node.ELEMENT_NODE) {
+    let selector = current.nodeName.toLowerCase();
+    if (current.id) {
+      selector += `#${current.id}`;
+      path.unshift(selector);
+      break;
+    } else {
+      let sib = current,
+        nth = 1;
+      while (sib.previousElementSibling) {
+        sib = sib.previousElementSibling as HTMLElement;
+        if (sib.nodeName.toLowerCase() === selector) nth++;
+      }
+      if (nth > 1) selector += `:nth-of-type(${nth})`;
+    }
+    path.unshift(selector);
+    current = current.parentElement;
+  }
+  return path.join(" > ");
+}
+
 /* ---------- Types ---------- */
 
 type Annotation = {
   id: string;
-  elementId: string;
-  top: number;
-  left: number;
+  selector: string;
   content: string;
 };
 
@@ -64,37 +86,100 @@ function App() {
   /* ---------- Click Capture Logic ---------- */
 
   useEffect(() => {
-    if (!isSelecting) return;
-
     const handleClick = (e: MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-
       const target = e.target as HTMLElement;
 
-      const elementId = "annotator-" + crypto.randomUUID();
-      target.setAttribute("data-annotator-id", elementId);
+      if (host.contains(target)) return;
 
-      const rect = target.getBoundingClientRect();
+      if (target.closest("[data-note-id]")) {
+        e.stopPropagation();
+        return;
+      }
 
-      const newNote: Annotation = {
-        id: crypto.randomUUID(),
-        elementId,
-        top: rect.top + window.scrollY,
-        left: rect.left + window.scrollX + rect.width + 8,
-        content: "",
-      };
+      if (isSelecting) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
 
-      setAnnotations((prev) => [...prev, newNote]);
-      setIsSelecting(false);
+        const selector = getCssPath(target);
+        const newNote: Annotation = {
+          id: crypto.randomUUID(),
+          selector,
+          content: "",
+        };
+
+        setAnnotations((prev) => [...prev, newNote]);
+        setIsSelecting(false);
+      } else {
+      }
     };
 
     document.addEventListener("click", handleClick, true);
-
-    return () => {
-      document.removeEventListener("click", handleClick, true);
-    };
+    return () => document.removeEventListener("click", handleClick, true);
   }, [isSelecting]);
+
+  useEffect(() => {
+    annotations.forEach((note) => {
+      const el = document.querySelector(note.selector) as HTMLElement | null;
+
+      if (!el) return;
+
+      if (el.querySelector(`[data-note-id="${note.id}"]`)) return;
+
+      const noteDiv = document.createElement("div");
+      noteDiv.setAttribute("data-note-id", note.id);
+
+      noteDiv.style.position = "absolute";
+      noteDiv.style.top = "0";
+      noteDiv.style.right = "0";
+      noteDiv.style.background = "yellow";
+      noteDiv.style.padding = "6px";
+      noteDiv.style.border = "1px solid #999";
+      noteDiv.style.fontSize = "12px";
+      noteDiv.style.zIndex = "9999";
+      noteDiv.style.minWidth = "120px";
+
+      const textarea = document.createElement("textarea");
+      textarea.value = note.content;
+
+      setTimeout(() => textarea.focus(), 10);
+
+      textarea.addEventListener("click", (e) => e.stopPropagation());
+      textarea.addEventListener("mousedown", (e) => e.stopPropagation());
+      textarea.addEventListener("mouseup", (e) => e.stopPropagation());
+
+      textarea.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+      });
+      textarea.placeholder = "Write comment...";
+      textarea.style.width = "100%";
+      textarea.style.border = "none";
+      textarea.style.outline = "none";
+      textarea.style.background = "transparent";
+      textarea.style.resize = "none";
+      textarea.addEventListener("click", (e) => {
+        e.stopPropagation();
+      });
+      textarea.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+      });
+      textarea.addEventListener("input", (e) => {
+        e.stopPropagation();
+        const value = (e.target as HTMLTextAreaElement).value;
+        setAnnotations((prev) =>
+          prev.map((n) => (n.id === note.id ? { ...n, content: value } : n)),
+        );
+      });
+
+      noteDiv.appendChild(textarea);
+
+      const computedStyle = window.getComputedStyle(el);
+      if (computedStyle.position === "static") {
+        el.style.position = "relative";
+      }
+
+      el.appendChild(noteDiv);
+    });
+  }, [annotations]);
 
   return (
     <>
@@ -156,9 +241,7 @@ function App() {
               borderRadius: "4px",
             }}
             onClick={() => {
-              const el = document.querySelector(
-                `[data-annotator-id="${note.elementId}"]`,
-              ) as HTMLElement;
+              const el = document.querySelector(note.selector) as HTMLElement;
 
               if (el) {
                 el.style.outline = "2px solid red";
@@ -177,43 +260,6 @@ function App() {
           </div>
         ))}
       </div>
-
-      {/* ---------- Sticky Notes ---------- */}
-      {annotations.map((note) => (
-        <div
-          key={note.id}
-          style={{
-            position: "absolute",
-            top: note.top,
-            left: note.left,
-            background: "yellow",
-            padding: "8px",
-            border: "1px solid #999",
-            borderRadius: "4px",
-            minWidth: "120px",
-            fontSize: "12px",
-          }}
-        >
-          <textarea
-            placeholder="Write comment..."
-            style={{
-              width: "100%",
-              border: "none",
-              resize: "none",
-              outline: "none",
-              background: "transparent",
-            }}
-            value={note.content}
-            onChange={(e) =>
-              setAnnotations((prev) =>
-                prev.map((n) =>
-                  n.id === note.id ? { ...n, content: e.target.value } : n,
-                ),
-              )
-            }
-          />
-        </div>
-      ))}
     </>
   );
 }
